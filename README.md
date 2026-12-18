@@ -92,7 +92,6 @@ money--
 > Adjust the paths above to match the actual layout of the repository.
 
 ## Documentation
-
 The formal reference covers syntax, operators, naming and addressing rules, table semantics and the order of execution. See [`docs/`](docs/) or the *Full Markup Specification* section in the welcome document.
 
 ## Editor

@@ -1,8 +1,7 @@
 # Marklar
 **Living specs in plain Markdown: live formulas, data tables and branching scenarios in a single source of truth.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Editor](https://img.shields.io/badge/editor-marklar.app-black)](https://marklar.app)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)[![Editor](https://img.shields.io/badge/editor-marklar.app-black)](https://marklar.app)
 
 Marklar weaves linked actions and rules directly into Markdown. A Marklar file is always a regular `.md` file built on [GitHub Flavored Markdown](https://github.github.com/gfm/): headings, paragraphs, lists and tables. The extension adds meaning to these elements without replacing the format. It works with Git, diffs and code review, and AI assistants and parsers already understand it.
 

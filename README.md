@@ -23,7 +23,6 @@ The design document should be the single source of truth for the entire project.
 
 The first cell is the class name, each row is an object, columns are properties. Formulas start with `=`.
 
-```markdown
 baseHealth = 100
 
 | NPC      | Speed         | Health modifier | Health                          | Damage |
@@ -31,7 +30,6 @@ baseHealth = 100
 | Zombie   | 10            | 0.2             | =baseHealth*this.HealthModifier | 10     |
 | Warrior  | 20            | 1.0             | =baseHealth*this.HealthModifier | 100    |
 | Skeleton | =zombie.speed | 0.5             | =baseHealth*this.HealthModifier | 30     |
-```
 
 Data is addressable from anywhere in the document as `Table.Object.Property`, e.g. `NPC.Warrior.Health`.
 

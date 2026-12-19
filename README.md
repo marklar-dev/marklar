@@ -6,7 +6,7 @@
 Marklar weaves linked actions and rules directly into Markdown. A Marklar file is always a regular `.md` file built on [GitHub Flavored Markdown](https://github.github.com/gfm/): headings, paragraphs, lists and tables. The extension adds meaning to these elements without replacing the format. It works with Git, diffs and code review, and AI assistants and parsers already understand it.
 
 **Try it online: [marklar.app](https://marklar.app)**
-юю
+
 ## Why Marklar
 The design document should be the single source of truth for the entire project. Describe data, conditions, logic and user flows in one readable document, then export, process and integrate it into software. No spreadsheets, separate data files or dedicated scenario editors.
 

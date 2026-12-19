@@ -1,7 +1,7 @@
 # Marklar
 
 **Living specs in plain Markdown: live formulas, data tables and branching scenarios in a single source of truth.**
-
+...
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Editor](https://img.shields.io/badge/editor-marklar.app-black)](https://marklar.app)
 

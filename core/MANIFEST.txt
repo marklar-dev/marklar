@@ -1,3 +1,5 @@
+yjs           deps: -                                        exports: Y
+model         deps: yjs, text                               exports: Model, LineIndex, createModel, lensOf, sortEdits, ORIGIN_LOCAL, ORIGIN_UNTRACKED, ORIGIN_REMOTE, ROLE_EDITOR, ROLE_VIEWER
 text          deps: -                                        exports: NAME_SEGMENT_RE, NAME_RE, splitLines, unescapeMd, nameKey, isValidName, joinWords, pascalCase, nodeKey, parseHeadingText, stripComment, commentStart, stripInlineMarks, matchText
 cst           deps: text                                     exports: parseCST, printCST, walkCST, tokensOf, inlineTokens
 values        deps: -                                        exports: NULL, TRUE, FALSE, LSError, isList, roundNumber, parseNumberText, isNumeric, isNull, toNumber, toBool, fromBool, normalize, formatNumber, format, typeOf, equals, compare, flatten, valueFromText
@@ -15,6 +17,6 @@ dependency    deps: -                                        exports: Dependency
 edittime      deps: evaluator, scope, tables, dependency, diagnostics, functions, values, text exports: runEditTime, EditTimeInterpreter
 formats       deps: -                                        exports: toJSON, toYAML, toXML, serialize, EXTENSIONS
 export        deps: values, formats, lexer, parser, text     exports: exportValue, exportTables, exportScenario, localizeExpr, exportFiles
-document      deps: cst, semantic, edittime, parser, diagnostics, values, text, export exports: MarklarDocument, createDocument
-worker        deps: document                                 exports: serveWorker, CoreClient
+document      deps: cst, semantic, edittime, parser, diagnostics, values, text, export, model exports: MarklarDocument, createDocument
+worker        deps: document, model, yjs                    exports: serveWorker, CoreClient, createHost
 zip           deps: -                                        exports: makeZip

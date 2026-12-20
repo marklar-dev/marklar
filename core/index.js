@@ -26,8 +26,10 @@
 */
 
 const { createDocument, MarklarDocument } = require('./document.js');
-const { CoreClient, serveWorker } = require('./worker.js');
-const { parseCST, printCST, walkCST } = require('./cst.js');
+const { CoreClient, serveWorker, createHost } = require('./worker.js');
+const { createModel, Model, LineIndex, ROLE_EDITOR, ROLE_VIEWER } = require('./model.js');
+const { Y } = require('./yjs.js');
+const { parseCST, printCST, walkCST, inlineTokens } = require('./cst.js');
 const { DocumentIndex } = require('./elementindex.js');
 const { buildSemantic } = require('./semantic.js');
 const { runEditTime, EditTimeInterpreter } = require('./edittime.js');
@@ -49,7 +51,15 @@ module.exports = {
   MarklarDocument,
   CoreClient,
   serveWorker,
+  createHost,
+  createModel,
+  Model,
+  LineIndex,
+  ROLE_EDITOR,
+  ROLE_VIEWER,
+  Y,
   parseCST,
+  inlineTokens,
   DocumentIndex,
   printCST,
   walkCST,

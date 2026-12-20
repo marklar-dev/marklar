@@ -100,7 +100,7 @@ function parseHeadingText(raw) {
   s = s.replace(/\s+#+\s*$/, '');                         // closing hashes "## Title ##"
   s = s.replace(/\s*\{#[^}]*\}\s*$/, '');                 // {#custom-id}
   s = stripComment(s);
-  s = s.replace(/(?:^|[ \t])\^[A-Za-z][\w-]*\s*$/, '');   // ^anchor
+  s = s.replace(/(?:^|[ \t])\^[\p{L}][\p{L}\p{N}_-]*\s*$/u, '');   // ^anchor
   let entry = false;
   if (!literalArrow) {
     const m = s.match(/^\s*->\s*/);

@@ -35,12 +35,15 @@ class Variable {
      */
     this.state = 'pending';
     this.decl = null;           // declaring unit (first unconditional assignment)
-    this.declIndex = Infinity;  // position of the declaration in the unit list
+    this.first = null;          // the first unit that writes the variable: the place of the declaration
+    this._line = -1;            // the line of a variable that no statement of this document declares
     this.error = null;
-    this.line = -1;
   }
   /** Stable id used by the dependency graph and the API. */
   get id() { return `${this.ns.label}.${this.name}`; }
+  /** The line of the declaration: it follows the unit, so it moves with its block. */
+  get line() { return this.first ? this.first.line : this._line; }
+  set line(v) { this._line = v; }
 }
 
 /** Global, node or import-alias namespace. */
@@ -107,6 +110,68 @@ class RuntimeState {
     while (ns) { out.push(ns); ns = ns.parent; }
     this._chains.set(node.uid, out);
     return out;
+  }
+
+  /**
+   * Follows the tree of the nodes: a node that came is given its namespace, a
+   * node that left gives its namespace back (unless a node of the same uid
+   * came - the namespace of a node that was built again stays, its variables
+   * are the variables of the document), and the parent and the label of the
+   * namespaces that changed are set again.  The chains of the scopes are
+   * dropped when something moved.
+   *
+   * @param {object} ast the semantic tree of this run
+   * @param {object|null} ch the change of the tree ({nodesAdded, nodesRemoved,
+   *        nodesMoved}); null: the whole tree is new
+   * @returns {Namespace[]} the namespaces that are gone
+   */
+  syncNodes(ast, ch) {
+    this.ast = ast;
+    const gone = [];
+    if (!ch) return gone;
+    let moved = false;
+    const came = new Map();
+    for (const n of ch.nodesAdded) came.set(n.uid, n);
+    for (const n of ch.nodesRemoved) {
+      if (came.has(n.uid)) continue;
+      const ns = this.nodeNs.get(n.uid);
+      if (ns && ns !== this.global) { this.nodeNs.delete(n.uid); gone.push(ns); }
+    }
+    if (gone.length) moved = true;
+    const touch = [];
+    for (const n of ch.nodesAdded) {
+      if (!this.nodeNs.has(n.uid)) {
+        const ns = new Namespace('node', n.id || n.name || n.uid, n, null);
+        const c = ns.declare('count');
+        c.value = 0; c.state = 'builtin';
+        this.nodeNs.set(n.uid, ns);
+      }
+      touch.push(n);
+    }
+    for (const n of ch.nodesMoved) touch.push(n);
+    for (const n of touch) {
+      const ns = this.nodeNs.get(n.uid);
+      if (!ns) continue;
+      ns.node = n;
+      ns.label = n.id || n.name || n.uid;
+      const p = n.parent && !n.parent.isRoot ? this.nodeNs.get(n.parent.uid) : null;
+      if (ns.parent !== p) { ns.parent = p; moved = true; }
+    }
+    if (moved) this._chains.clear();
+    return gone;
+  }
+
+  /**
+   * The uid of a node was counted again: the namespace of the node follows it.
+   * (The node that left has given its namespace back before.)
+   */
+  rekeyNode(from, to) {
+    const ns = this.nodeNs.get(from);
+    if (!ns) return;
+    this.nodeNs.delete(from);
+    this.nodeNs.set(to, ns);
+    this._chains.delete(from);
+    this._chains.delete(to);
   }
 
   /** Every variable, for API listings. */

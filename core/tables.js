@@ -55,12 +55,6 @@ class TableModel {
   /** @param {object} decl semantic table (semantic.js) */
   constructor(decl) {
     this.decl = decl;
-    this.uid = decl.uid;
-    this.node = decl.node;
-    this.name = decl.name;
-    this.key = nameKey(decl.name);
-    this.valid = decl.valid;
-    this.label = decl.valid ? decl.name : `Table@${decl.line + 1}`;
     const rowsDecl = [decl.header || [], ...decl.rows];
     this.width = Math.max(1, ...rowsDecl.map(r => r.length));
     /** @type {Cell[][]} grid[row][col], row 0 is the header */
@@ -82,6 +76,18 @@ class TableModel {
     /** hook installed by the interpreter: (table, cell) → value */
     this.evalFormula = null;
   }
+
+  /* The model is a view of its declaration: what the declaration says is
+     read from it, so a table that was counted again (a new number among the
+     tables of its name) is the table it is now. */
+  get uid() { return this.decl.uid; }
+  get node() { return this.decl.node; }
+  get name() { return this.decl.name; }
+  get key() { return nameKey(this.decl.name); }
+  get valid() { return this.decl.valid; }
+
+  /** The name of the table in the messages: an invalid name carries the number of its line (the line moves with the block). */
+  get label() { return this.valid ? this.decl.name : `Table@${this.decl.line + 1}`; }
 
   /**
    * The identity of a cell: the id of its row and the id of its column
@@ -140,7 +146,8 @@ class TableModel {
     // the cell is read: the core knows now who reads it
     if (this.onRead) this.onRead(row, col);
     if (cell.state === 'static' || cell.state === 'done') return cell.value;
-    if (cell.state === 'error') throw new LSError(`${cell.ref}: ${cell.error}`, { code: 'ref-error' });
+    // the message of a cell that failed is the message the evaluation gives - a reader sees the same text, whether the cell was computed now or before
+    if (cell.state === 'error') throw new LSError(`Error in cell ${this.valid ? this.name + '.' : ''}${cell.ref}: ${cell.error}`, { code: 'ref-error' });
     if (cell.state === 'evaluating') throw new LSError(`Circular reference through cell ${cell.ref}`, { code: 'cycle' });
     cell.state = 'evaluating';
     try {

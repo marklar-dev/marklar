@@ -45,7 +45,17 @@ const RE_STMT_INC = new RegExp(`^(\\s*)((?:\\.)?${STMT_NAME})\\s*(\\+\\+|--)\\s*
 const RE_STMT_ASSIGN = new RegExp(`^(\\s*)((?:\\.)?${STMT_NAME})(\\s*)(\\+=|-=|=(?!=))`);
 /* The comment with the widths of the columns of a table. */
 const WIDTHS_RE = /^\s*(?:<!--\s*)?widths\s*:\s*\[([\d.,\s]*)\]\s*(?:-->)?\s*$/;
-const RE_COND_LINE = /^[\s ]*\?(?=[\s (]|$)/;
+/* The widths are found by the KEYWORD at the head of the FIRST NON-EMPTY line
+   above the table, not by the exact text (C9c): an edited comment
+   ("<!-- widths: [10, 20] extra -->", "widths: [...]" without the marks) still
+   carries the widths; empty lines above the table are skipped. */
+const WIDTHS_HEAD_RE = /^\s*(?:<!--\s*)?widths\s*:\s*\[([^\]]*)\]/;
+const widthsOfTexts = texts => {
+  const first = texts.find(t => String(t).trim() !== '');
+  const m = first != null ? String(first).match(WIDTHS_HEAD_RE) : null;
+  return m ? (m[1] || '').split(',').map(x => Math.max(0, Math.round(+x) || 0)) : null;
+};
+const RE_COND_LINE = /^[\s\u00a0]*\?(?=[\s\u00a0(]|$)/;
 /* A line with a statement of Marklar: a paragraph with a statement is not
    a heading (the rule of the editor). */
 const isStatement = l => RE_STMT_ASSIGN.test(l) || RE_STMT_INC.test(l) || RE_COND_LINE.test(l);
@@ -108,10 +118,23 @@ function buildListModel(lines, from, to) {
         it0.content.push({ blank: i, line: j });
         i = j; continue;
       }
+      // The list boundary is a NON-EMPTY PLAIN line or another block: an
+      // empty line and a service line (an operator "->", "::", "%%", "?") do
+      // not end the list (bullets-rules § 2.1).  A service line after a gap
+      // stays a service line of the item (F22: "-> Scenario Example" keeps its
+      // highlight); a non-empty plain paragraph ends the list.
+      const isService = /^\s*(?:::|-+>|%%|\?)/.test(nl);
       let k = stack.length - 1;
-      while (k >= 0 && ind < lastItem(stack[k].list).contentIndent) k--;
+      if (!isService) {
+        while (k >= 0 && ind < lastItem(stack[k].list).contentIndent) k--;
+      }
       if (k >= 0) {
-        lastItem(stack[k].list).content.push({ para: [nl.replace(/^\s+/, '')], lines: [j] });
+        // The empty line itself is a line of the item (a gap or a service
+        // line): it must stay in the model, otherwise the renderer cannot put
+        // it back and the view is shorter than the Markdown.
+        const it = lastItem(stack[k].list);
+        it.content.push({ blank: i, line: j });
+        it.content.push({ para: [nl.replace(/^\s+/, '')], lines: [j] });
         i = j + 1; continue;
       }
       break;
@@ -210,19 +233,10 @@ function parseCST(text, opts = {}) {
         out.push(fenceLine(lines[j], 'comment'));
         if ((j === i ? lines[j].text.slice(lines[j].text.indexOf('<!--') + 4) : lines[j].text).includes('-->')) { j++; break; }
       }
-      const blk = block('comment', out);
-      // The comment with the widths of the columns belongs to the table that
-      // stands under it (in the visual mode the comment is hidden).
-      if (j < n && isTableStart(j)) {
-        const texts = out.map((_, k) => lines[i + k].text);
-        const wi = texts.findIndex(l => WIDTHS_RE.test(l));
-        if (wi >= 0) {
-          blk.widths = (texts[wi].match(WIDTHS_RE)[1] || '').split(',').map(x => Math.max(0, Math.round(+x) || 0));
-          const rest = texts.filter((_, k) => k !== wi);
-          blk.meta = rest.length > 2 ? rest.join('\n') : '';
-        }
-      }
-      blocks.push(blk);
+      // The comment with the widths of the columns is marked by the table that
+      // stands under it (see the block of the table below): the comment is a
+      // line of the block of the table there, not a block of its own.
+      blocks.push(block('comment', out));
       i = j; continue;
     }
 
@@ -274,12 +288,27 @@ function parseCST(text, opts = {}) {
       let j = i + 2;
       while (j < n && !isBlank(lines[j].text) && lines[j].text.includes('|') && !(j === last && lines[j].text === '')) { out.push(tableRow(lines[j], cache)); j++; }
       const tb = block('table', out);
-      // the comment with the widths (the one right above the table) is a part
-      // of the block of the table
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.type === 'comment' && prev.widths) {
-        tb.widths = prev.widths; tb.meta = prev.meta;
-        tb.comment = { start: prev.start, end: prev.end };
+      // The comment with the widths is the FIRST NON-EMPTY line above the table
+      // (C9c: empty lines are skipped; the line is matched by the keyword at
+      // its head, not by the exact text).
+      let pi = blocks.length - 1;
+      while (pi >= 0 && blocks[pi].type === 'blank') pi--;
+      const prev = pi >= 0 ? blocks[pi] : null;
+      if (prev && prev.type === 'comment') {
+        const texts = prev.children.map(ln => lines[ln.line] != null ? lines[ln.line].text : '');
+        const w = widthsOfTexts(texts);
+        if (w) {
+          tb.widths = w;
+          tb.meta = texts.filter(t => !WIDTHS_HEAD_RE.test(String(t))).join('\n');
+          tb.comment = { start: prev.start, end: prev.end };
+          /* The comment and the empty lines between it and the table are the
+             lines of the block of the table: they are marked as folded into it.
+             Every line of the document has ONE owner - a block of its own would
+             be drawn a second time (the comment twice in the view) and its
+             lines would be written into the text twice (the comment and the
+             empty lines grew on every redraw of the document). */
+          for (let k = pi; k < blocks.length; k++) blocks[k].folded = true;
+        }
       }
       blocks.push(tb);
       i = j; continue;
@@ -292,9 +321,22 @@ function parseCST(text, opts = {}) {
         const Lj = lines[j], lt = Lj.text;
         if (j === last && lt === '') break;
         if (isBlank(lt)) {
+          /* An empty line WITHOUT the indent ends the list: it is a line of the
+             document in both modes (F24 step 3: «- a / | / - c» - the caret
+             stands at the left edge, not at the column of the text of the item;
+             the rule of the owner: the modes must not differ in the empty
+             lines).  An empty line WITH the indent continues the item above it
+             (a service line, § 2.2 item 5). */
+          if (!/^[ \t]+$/.test(lt)) break;
+          // A blank line OUTDENTED vs the text of the item (fewer spaces than
+          // the text column) is a block of its own, not a line of the item
+          // (F29: « "» under «- a» with the text at column 2).
+          const _sp = (lt.match(/^ */) || [''])[0].length;
+          const _tstart = (item.indent || 0) + String(item.marker || '').length + 1;
+          if (_sp < _tstart) break;
           // a blank line continues the list only if the next content is indented or another item
           let k = j + 1; while (k < n && isBlank(lines[k].text) && !(k === last && lines[k].text === '')) k++;
-          if (k < n && !(k === last && lines[k].text === '') && (LIST_RE.test(lines[k].text) || /^ {2,}\S/.test(lines[k].text)) &&
+          if (k < n && !(k === last && lines[k].text === '') && (LIST_RE.test(lines[k].text) || /^ {2,}\S/.test(lines[k].text) || /^\s*(?:::|-+>|%%|\?)/.test(lines[k].text)) &&
               !HEADING_RE.test(lines[k].text) && !FENCE_RE.test(lines[k].text)) {
             // two empty lines end the list (the rule of the Markdown): the
             // lines are the blocks of their own, the list is not swallowed
@@ -315,6 +357,12 @@ function parseCST(text, opts = {}) {
           items.push(item); j++; continue;
         }
         if (j > i && (HEADING_RE.test(lt) || FENCE_RE.test(lt) || QUOTE_RE.test(lt) || HR_RE.test(lt) || HTML_OPEN_RE.test(lt) || FOOTNOTE_DEF_RE.test(lt) || isTableStart(j))) break;
+        // A line OUTDENTED with respect to the item (its indent is less than the
+        // marker indent of the item) is NOT a continuation of it: it is a block
+        // of its own at its own level (F19-2: «ccc» at column 0 under the nested
+        // «  1. bbb»).  A lazily continued line (the same level) still belongs
+        // to the item (the Markdown of welcome.md).
+        if ((lt.match(/^[ \t]*/) || [''])[0].length < (item.indent || 0)) break;
         // continuation (indented or lazy) line of the current item
         item.children.push(contentLine(Lj, cache));
         j++;
@@ -373,6 +421,20 @@ function parseCST(text, opts = {}) {
       i = j; continue;
     }
 
+    // A KaTeX display block "$$ ... $$": one verbatim block.  The lines
+    // between the dollars are the formula (a "%" line inside it is a TeX
+    // comment, not a statement of the document).  The block is kept whole, so
+    // the formula is one element and the .md round-trips byte for byte.
+    if (/^[ \t]{0,3}\$\$[ \t]*$/.test(L.text)) {
+      let k = i + 1;
+      while (k < n && !/^[ \t]{0,3}\$\$[ \t]*$/.test(lines[k].text)) k++;
+      if (k < n) {
+        const mb = [];
+        for (let t = i; t <= k; t++) mb.push(contentLine(lines[t], cache));
+        blocks.push(block('paragraph', mb));
+        i = k + 1; continue;
+      }
+    }
     // paragraph: consecutive lines until a blank line or another block
     const out = [contentLine(L, cache)];
     let j = i + 1;
@@ -390,9 +452,11 @@ function parseCST(text, opts = {}) {
     }
     // Marklar: a line with the "?" operator begins its own group: the groups
     // are the blocks of their own (the text of the user is not changed).
-    let gs = [[]];
-    out.forEach((ln, k) => { if (k && RE_COND_LINE.test(lines[i + k].text)) gs.push([]); gs[gs.length - 1].push(ln); });
-    for (const g of gs) blocks.push(block('paragraph', g));
+    // 1 line = 1 block: every line of the text is a block of its own (the
+    // model: a line of the document is a block - the render does not glue the
+    // lines of the text together).  The same .md gives the same blocks in both
+    // modes, and a line the user types takes the place of its own line.
+    for (const ln of out) blocks.push(block('paragraph', [ln]));
     i = j;
   }
 
@@ -450,74 +514,244 @@ function shiftModel(model, dLine) {
 }
 
 /**
- * The tree of the blocks after a change inside one block: the changed block is
- * parsed again, the other blocks are the same objects (their places are moved).
+ * The tree of the blocks after a change: the blocks the change touches are
+ * parsed again, the blocks that did not change are the same objects (their
+ * places are moved).
  *
- * Returns null when the change cannot be done this way - the safe way is the
- * full parse.  It cannot be done when the change covers several blocks, when
- * the changed block parses into another number of blocks (the structure of the
- * document moved) or into a block of another kind.
+ * A change can cover several blocks: the deletion of an empty line takes the
+ * line and the block under it, the Backspace at the start of a block joins it
+ * with the block above it.  The touched blocks are parsed again as ONE piece of
+ * text - together with the block above them and the block below them, so that
+ * a block that would swallow its neighbour in the full parse is seen here too:
+ * the piece must still begin with the block above and end with the block below,
+ * or the safe way is the full parse.  A change that makes the document smaller
+ * by a whole line is the case of every deletion of a line: it must not cost a
+ * parse of the whole document.
+ *
+ * Returns null when the change cannot be done this way.
  *
  * @param {object} prev the tree of the blocks before the change
- * @param {string} oldText the text before the change
  * @param {{start:number,end:number,text:string}} edit the change
- * @param {string} newText the text after the change
+ * @param {object} src the text after the change: read(from, to), length,
+ *        endsWithNewline() and lines() - the model of the text
  * @param {Map|null} cache the cache of the tokens of the lines
  */
-function rebuildCST(prev, oldText, edit, newText, cache) {
+function rebuildCST(prev, edit, src, cache) {
   const blocks = prev.children || [];
-  const start = edit.start, end = edit.end;
-  // the block that holds the change
-  let bi = -1;
-  for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i];
-    if (b.start <= start && end <= b.end) { bi = i; break; }
-    if (b.start > start) break;
+  const prevLines = prev.lines || [];
+  const start = edit.start, end = edit.end, ins = edit.text || '';
+  /* the blocks the change touches */
+  let i0 = -1, i1 = -1;
+  if (start === end) {
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.start <= start && end <= b.end) { i0 = i1 = i; break; }
+      if (b.start > start) break;
+    }
+  } else {
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.end <= start) continue;
+      if (b.start >= end) break;
+      if (i0 < 0) i0 = i;
+      i1 = i;
+    }
   }
-  if (bi < 0) return null;
-  const old = blocks[bi];
-  const oldBlockText = oldText.slice(old.start, old.end);
-  const newBlockText = oldBlockText.slice(0, start - old.start) + (edit.text || '') + oldBlockText.slice(end - old.start);
-  // the changed block is parsed again (its own text: the block is whole)
+  if (i0 < 0) return null;
+  const b0 = blocks[i0], b1 = blocks[i1];
+  const oldStart = b0.start, oldEnd = b1.end;
+  const oldLen = oldEnd - oldStart;
+  const newLen = oldLen - (end - start) + ins.length;
+  if (newLen < 0) return null;
+  const dOff = newLen - oldLen;
+  const upBlock = i0 > 0 ? blocks[i0 - 1] : null;
+  /* The piece holds the block above the change, the blocks of the change and
+     TWO blocks under it: a change can swallow the block right under it (the
+     deletion of the line break at the end of a block takes the empty line
+     under it), so the piece is closed by a block that is still there. */
+  let j1 = i1;
+  if (j1 + 1 < blocks.length) j1++;
+  if (j1 + 1 < blocks.length) j1++;
+  const closing = j1 > i1 ? blocks[j1] : null;      // the block that closes the piece
+  const afterBlock = j1 + 1 < blocks.length ? blocks[j1 + 1] : null;
+  const upStart = upBlock ? upBlock.start : oldStart;
+  const oldDownEnd = closing ? closing.end : oldEnd;
+  const newDownEnd = oldDownEnd + dOff;
+  if (upStart < 0 || newDownEnd > src.length) return null;
+  const uText = src.read(upStart, newDownEnd);
   let parsed = null;
-  try { parsed = parseCST(newBlockText, { cache }); } catch (e) { return null; }
-  const fresh = (parsed.children || [])[0];
-  if (!fresh || (parsed.children || []).length !== 1) return null;
-  if (fresh.type !== old.type) return null;
-  if (old.level != null && fresh.level !== old.level) return null;
-  if (old.setext != null && fresh.setext !== old.setext) return null;
-  // The block must not merge with the next one: the end of the text of the
-  // block is the end of its line (the next block begins in a new line).
-  const next = blocks[bi + 1] || null;
-  if (next) {
-    if (!/\n$/.test(newBlockText)) return null;
-    // the next block is the underline of a heading: it belongs to the
-    // paragraph above it - if that paragraph is this block, they are one
-    if (next.type === 'paragraph' && /^=+\s*$/.test(newBlockText)) return null;
+  try { parsed = parseCST(uText, { cache }); } catch (e) { return null; }
+  const kids = parsed.children || [];
+  const uLines = parsed.lines || [];
+  if (!kids.length) return null;
+  /* The piece must begin with the block above and end with the block below:
+     a block that swallowed its neighbour is another structure. */
+  if (upBlock) {
+    const k = kids[0];
+    if (k.type !== upBlock.type || (k.end - k.start) !== (upBlock.end - upBlock.start)) return null;
   }
-  // the places of the new block are relative to its text: they are moved to its place
-  const firstLine = firstLineOf(old) || 0;
-  shiftBlock(fresh, old.start, firstLine);
-  // The last empty line of the document is a trivia, not a block of its own
-  // (the full parse keeps it as the trivia): if the changed block was that
-  // line, it goes away with the change.
-  if (bi === blocks.length - 1 && fresh.type === 'blank' && !newBlockText && newText.endsWith('\n')) {
-    const without = blocks.slice(0, bi).concat(blocks.slice(bi + 1));
-    const refs0 = collectRefs(without);
-    return { type: 'document', start: 0, end: newText.length, children: without, lines: splitLines(newText), refs: refs0.map, refsKey: refs0.key };
+  if (closing) {
+    const k = kids[kids.length - 1];
+    if (k.type !== closing.type || (k.end - k.start) !== (closing.end - closing.start)) return null;
   }
-  // the blocks after the changed one move with the text
-  const dOff = newBlockText.length - oldBlockText.length;
-  const dLine = countLines(newBlockText) - countLines(oldBlockText);
-  if (dOff || dLine) for (let i = bi + 1; i < blocks.length; i++) shiftBlock(blocks[i], dOff, dLine);
-  // the tree of the blocks: the changed block is a new one, the others are the same objects
-  const children = blocks.slice(0, bi).concat([fresh], blocks.slice(bi + 1));
-  // The reference links are resolved again: the changed block was parsed on its
-  // own, and the definitions of the labels may have changed with it.
-  const refs = collectRefs(children);
-  if (refs.key !== (prev.refsKey || '')) resolveRefBlocks(children, refs.map);
-  else resolveRefBlocks([fresh], refs.map);
-  return { type: 'document', start: 0, end: newText.length, children, lines: splitLines(newText), refs: refs.map, refsKey: refs.key };
+  /* The block under the piece could grow into it in the full parse (the line
+     after the piece continues a list, a quote, a table, a paragraph that the
+     underline of a heading follows). */
+  if (afterBlock) {
+    const lastK = kids[kids.length - 1];
+    const lastL = uLines[uLines.length - 1];
+    const below = [];
+    for (let bi = j1 + 1, n = 0; bi < blocks.length && n < 64; bi++, n++) {
+      const ln = prevLines[firstLineOf(blocks[bi])];
+      if (!ln) break;
+      below.push(ln.text);
+      if (blocks[bi].type !== 'paragraph') break;
+    }
+    if (continuesBelow(lastK, lastL ? lastL.text : '', below)) return null;
+  }
+  /* The block of a formula ($$ ... $$) runs to its closing line wherever it
+     stands: a piece that holds one of its lines may not see the other. */
+  if (uLines.some(l => /^[ \t]{0,3}\$\$[ \t]*$/.test(l.text))) return null;
+  /* The comment with the widths and the table under it belong together: a
+     change near them can make or break that tie. */
+  let upNonEmpty = null;
+  for (let pi = i0 - (upBlock ? 2 : 1); pi >= 0; pi--) {
+    if (blocks[pi].type === 'blank') continue;
+    upNonEmpty = blocks[pi];
+    break;
+  }
+  let downNonEmpty = null;
+  for (let ni = j1 + 1; ni < blocks.length; ni++) {
+    if (blocks[ni].type === 'blank') continue;
+    downNonEmpty = blocks[ni];
+    break;
+  }
+  const uHasTable = kids.some(k => k.type === 'table');
+  const uHasComment = kids.some(k => k.type === 'comment');
+  const upIsComment = !!upNonEmpty && upNonEmpty.type === 'comment';
+  const downIsTable = !!downNonEmpty && downNonEmpty.type === 'table';
+  if (upIsComment && (uHasTable || downIsTable || upNonEmpty.folded)) return null;
+  if (downIsTable && (uHasComment || upIsComment || downNonEmpty.widths)) return null;
+  /* the places of the piece are relative to its text: they are moved to the document */
+  const baseLine = firstLineOf(upBlock || b0) || 0;
+  for (const k of kids) shiftBlock(k, upStart, baseLine);
+  /* the lines of the document: the lines above the piece are the same objects,
+     the lines of the piece come from its own parse, the lines under the piece
+     move with the text */
+  const out = [];
+  for (const l of prevLines) { if (l.start >= upStart) break; out.push(l); }
+  /* the last line of the piece is the empty line after its last line break:
+     it is the first line of the text that follows when the document goes on */
+  const lastUL = uLines.length ? uLines[uLines.length - 1] : null;
+  /* the text goes on under the piece: the lines that follow are the lines of
+     the document under it (a piece that ends the text has none) */
+  const hasBelow = newDownEnd < src.length;
+  const dropLast = hasBelow && !!lastUL && lastUL.text === '' && !lastUL.eol;
+  const uTake = dropLast ? uLines.slice(0, -1) : uLines;
+  for (const l of uTake) out.push({ index: l.index + baseLine, start: l.start + upStart, end: l.end + upStart, text: l.text, eol: l.eol });
+  let oldUCount = 0;
+  for (const l of prevLines) if (l.start >= upStart && l.start < oldDownEnd) oldUCount++;
+  const dLine = uTake.length - oldUCount;
+  if (hasBelow) {
+    for (const l of prevLines) {
+      if (l.start < oldDownEnd) continue;
+      l.index += dLine; l.start += dOff; l.end += dOff;
+      out.push(l);
+    }
+  }
+  /* the blocks: the blocks of the piece are new, the others are the same objects */
+  const oldFrom = i0 - (upBlock ? 1 : 0);
+  const head = blocks.slice(0, oldFrom);
+  const tail = blocks.slice(j1 + 1);
+  if (dOff || dLine) for (const b of tail) shiftBlock(b, dOff, dLine);
+  const children = head.concat(kids, tail);
+  /* The reference links are resolved again: the blocks of the piece were
+     parsed on their own, and the definitions of the labels may have changed. */
+  /* The reference links: the definitions can change only in the piece.  When
+     the definitions of the piece are the same as they were, the map of the
+     document is the map of the tree before and only the new blocks are
+     resolved; the whole document is walked again only when a definition has
+     really changed. */
+  const defsOf = list => {
+    const ds = [];
+    for (const b of list) { if (b.type !== 'linkDef') continue; for (const d of (b.defs || [])) ds.push(d); }
+    return ds;
+  };
+  const oldDefs = defsOf(blocks.slice(i0 - (upBlock ? 1 : 0), j1 + 1));
+  const newDefs = defsOf(kids);
+  const sameDefs = oldDefs.length === newDefs.length &&
+    oldDefs.every((d, k) => d.label === newDefs[k].label && d.url === newDefs[k].url && (d.title || '') === (newDefs[k].title || ''));
+  let refs = null, refsKey = '';
+  const rewritten = [], rewrittenAt = [];
+  if (sameDefs && prev.refs) { refs = prev.refs; refsKey = prev.refsKey || ''; resolveRefBlocks(kids, refs, rewritten, head.length, rewrittenAt); }
+  else { const r = collectRefs(children); refs = r.map; refsKey = r.key; resolveRefBlocks(children, refs, rewritten, 0, rewrittenAt); }
+  const tree = { type: 'document', start: 0, end: src.length, children, lines: out, refs, refsKey };
+  /* the blocks of the piece are new: their place in the children (the semantic
+     layer rebuilds only them).  It is not a part of the tree: it is not
+     enumerable, so that a tree is the tree of the full parse. */
+  Object.defineProperty(tree, 'rebuilt', { value: { from: head.length, to: head.length + kids.length - 1, rewritten: rewrittenAt }, enumerable: false, writable: true, configurable: true });
+  /* the blocks of the tree before that are not in this tree any more (the
+     semantic layer drops what it had built from them) */
+  Object.defineProperty(tree, 'dropped', { value: blocks.slice(oldFrom, j1 + 1), enumerable: false, writable: true, configurable: true });
+  /* the tree this one was rebuilt from (the semantic layer reuses the elements
+     of the blocks that did not change; a tree that was parsed from scratch has none) */
+  Object.defineProperty(tree, 'base', { value: prev, enumerable: false, writable: true, configurable: true });
+  /* the blocks of the document whose tokens the resolution of the reference
+     links has rewritten (the facts of a block are made of its tokens) */
+  Object.defineProperty(tree, 'refRewritten', { value: rewritten, enumerable: false, writable: true, configurable: true });
+  return tree;
+}
+
+/** The texts of the lines of a block (the lines of the document it belongs to). */
+function textsOfBlock(b, lines) {
+  return (b.children || []).map(ln => (lines[ln.line] != null ? lines[ln.line].text : ''));
+}
+
+/** Can the text under a piece join the last block of the piece in the full
+    parse?  last is that block, lastText the text of its last line, below the
+    first lines of the blocks that stand under the piece. */
+function continuesBelow(last, lastText, below) {
+  if (!below || !below.length) return false;
+  const t = last && last.type;
+  /* a blank line, a heading, a divider and a footnote definition end with their own line */
+  if (t === 'blank' || t === 'heading' || t === 'hr' || t === 'footnoteDef') return false;
+  /* an open fence or an open comment would have swallowed the piece */
+  if (t === 'fence' || t === 'comment') return false;
+  const nt = below[0];
+  if (isBlank(nt)) return t === 'list' && /^[ 	]+$/.test(nt);
+  if (t === 'paragraph') {
+    /* the underline of a heading turns the lines of the paragraph into a heading */
+    if (SETEXT_RE.test(nt)) return true;
+    if (String(lastText || '').includes('|') && isSepRow(nt)) return true;
+    /* the paragraph goes on under the piece: the underline may stand after any
+       of its lines, and a definition or a formula block that stands in the
+       middle of the paragraph is a line of the paragraph too */
+    for (let k = 0; k < below.length; k++) {
+      const s = below[k];
+      if (SETEXT_RE.test(s)) return true;
+      if (LINKDEF_RE.test(s) && readLinkDef(s)) return true;
+      if (/^[ 	]{0,3}$$[ 	]*$/.test(s)) return true;
+      if (isBlank(s) || FENCE_RE.test(s) || HEADING_RE.test(s) || QUOTE_RE.test(s) || HR_RE.test(s) ||
+          LIST_RE.test(s) || HTML_OPEN_RE.test(s) || FOOTNOTE_DEF_RE.test(s)) break;
+    }
+    return false;
+  }
+  if (t === 'list') {
+    if (HEADING_RE.test(nt) || FENCE_RE.test(nt) || QUOTE_RE.test(nt) || HR_RE.test(nt) || HTML_OPEN_RE.test(nt) || FOOTNOTE_DEF_RE.test(nt)) return false;
+    /* an item, a continuation, a definition, a row of a table: any of them may join the list */
+    return true;
+  }
+  if (t === 'blockquote') return QUOTE_RE.test(nt);
+  if (t === 'table') return nt.includes('|');
+  if (t === 'linkDef') return !!(LINKDEF_RE.test(nt) && readLinkDef(nt));
+  return true;
+}
+
+/** The line breaks of a text. */
+function countBreaks(text) {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  return n;
 }
 
 /** The number of the lines of a text (the last empty line counts). */
@@ -648,7 +882,7 @@ function refLinkNode(s, i, close, ref, base) {
   const text = s.slice(open, close);
   const kids = [
     tok('mark', base + i, '['),
-    ...buildInlineTokens(text, base + open, { comments: false }),
+    ...buildInlineTokens(text, base + open, { comments: false, inLink: true }),
     tok('mark', base + close, ']'),
   ];
   if (ref.form === 'full') {
@@ -774,17 +1008,26 @@ function resolveRefLine(ln, refs) {
     if (n) { if (!out) out = list.slice(); out[k] = n; }
   }
   if (out) ln.children = out;
+  return !!out;
 }
 
-/** Resolves the reference links of the blocks of the document. */
-function resolveRefBlocks(blocks, refs) {
-  for (const b of blocks) {
+/** Resolves the reference links of the blocks of the document.  The blocks
+    whose tokens were rewritten are collected in `rewritten` (the lists of the
+    document are made of the tokens of the blocks: a block that was rewritten
+    has new facts). */
+function resolveRefBlocks(blocks, refs, rewritten, from = 0, rewrittenAt = null) {
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    let changed = false;
     const walk = node => {
       if (!node) return;
-      if (node.type === 'line') { resolveRefLine(node, refs); return; }
+      if (node.type === 'line') { if (resolveRefLine(node, refs)) changed = true; return; }
       for (const c of (node.children || [])) walk(c);
     };
     walk(b);
+    if (!changed) continue;
+    if (rewritten) rewritten.push(b);
+    if (rewrittenAt) rewrittenAt.push(from + i);
   }
 }
 
@@ -862,7 +1105,7 @@ function tableRow(L, cache) {
 function inlineTokens(s, base, opts = {}) {
   const cache = opts.cache;
   if (!cache) return buildInlineTokens(s, base, opts);
-  const key = (opts.comments ? '1' : '0') + '\u0001' + base + '\u0001' + s;
+  const key = (opts.comments ? '1' : '0') + (opts.inLink ? 'L' : 'l') + '\u0001' + base + '\u0001' + s;
   let tpl = cache.get(key);
   if (!tpl) { tpl = buildInlineTokens(s, base, opts); cache.set(key, tpl); }
   return tpl;
@@ -926,6 +1169,33 @@ function closeMark(s, i, mark, opts = {}) {
 function markValid(body) {
   const t = body.trim();
   return !!t && !t.startsWith('=') && !t.endsWith('=');
+}
+
+/** The pair of the tags of the underline at the place: "<u>text</u>".
+ *  The Markdown has no marker for the underline: the tool of the editor writes
+ *  the tag of the HTML and the view draws the text that the pair holds.  The
+ *  rules are the rules of the other markers of the editor - the tags hug a
+ *  real text (it is not empty and does not begin or end with a space) and the
+ *  pair is closed on the line; a pair may hold another pair.  Every other form
+ *  of the tag (an attribute, another case of the letters) stays the text of
+ *  the line, as it was.
+ *  @param {string} s the text of the line
+ *  @param {number} i the place of the opening tag
+ *  @returns {{bodyStart:number, closeStart:number, end:number, body:string}|null}
+ */
+function underlineAt(s, i) {
+  if (!s.startsWith('<u>', i)) return null;
+  const bodyStart = i + 3;
+  let depth = 1, p = bodyStart;
+  while (p < s.length) {
+    if (s.startsWith('<u>', p)) { depth++; p += 3; continue; }
+    if (s.startsWith('</u>', p)) { depth--; if (!depth) break; p += 4; continue; }
+    p++;
+  }
+  if (depth) return null;                                  // the pair is not closed on the line
+  const body = s.slice(bodyStart, p);
+  if (!body.length || /^\s|\s$/.test(body)) return null;    // the tags hug a real text
+  return { bodyStart, closeStart: p, end: p + 4, body };
 }
 
 /* ---------------- the runs of the markers of the emphasis ----------------
@@ -1040,7 +1310,7 @@ function inlineMark(s, i) {
  * @param {object} mk the markup (inlineMark)
  * @param {number} base the place of the line
  */
-function emphasisNode(s, i, mk, base) {
+function emphasisNode(s, i, mk, base, opts = {}) {
   const layers = mk.layers;
   const openAt = [], closeAt = [];
   let acc = 0;
@@ -1049,7 +1319,7 @@ function emphasisNode(s, i, mk, base) {
   for (let j = 0; j < layers.length; j++) { acc += layers[j].len; openAt[j] = i + mk.openLen - acc; }
   acc = 0;
   for (let j = 0; j < layers.length; j++) { closeAt[j] = mk.closeStart + acc; acc += layers[j].len; }
-  let inner = buildInlineTokens(mk.body, base + mk.bodyStart, { comments: false });
+  let inner = buildInlineTokens(mk.body, base + mk.bodyStart, { comments: false, inLink: opts.inLink });
   for (let j = 0; j < layers.length; j++) {
     const l = layers[j];
     const kids = [
@@ -1067,20 +1337,37 @@ function emphasisNode(s, i, mk, base) {
    The CommonMark: "[text](address "title")" and "![alt](address "title")".  The
    address may be in the angle brackets ("<address>"), the title may be in the
    double quotes, in the single quotes or in the round brackets.  The spaces
-   around the address are not a part of it (they are cut off).  When the target
-   is not the target of the Markdown, the text is the text of the user. */
+   around the address are not a part of it (they are cut off).  A bare address
+   may hold backslash escapes and balanced parentheses ("#function-\(x\)"); an
+   escaped parenthesis is a character of the address, not a bracket of the
+   target.  When the target is not the target of the Markdown, the text is the
+   text of the user. */
+const DEST_ESCAPE = /[!-\/:-@\[-\x60{-~]/;
 function readTarget(s, start) {
   let p = start;
   while (p < s.length && /[ \t]/.test(s[p])) p++;
   const destStart = p;
   let dest = '';
   if (s[p] === '<') {
-    const close = s.indexOf('>', p + 1);
-    if (close < 0) return null;
+    let close = p + 1;
+    while (close < s.length && s[close] !== '>') {
+      if (s[close] === '\n') return null;
+      close += (s[close] === '\\' && close + 1 < s.length && DEST_ESCAPE.test(s[close + 1])) ? 2 : 1;
+    }
+    if (close >= s.length) return null;
     dest = s.slice(p + 1, close);
     p = close + 1;
   } else {
-    while (p < s.length && !/[\s()]/.test(s[p])) p++;
+    let depth = 0;
+    while (p < s.length) {
+      const c = s[p];
+      if (c === '\\' && p + 1 < s.length && DEST_ESCAPE.test(s[p + 1])) { p += 2; continue; }
+      if (c === '(') { depth++; p++; continue; }
+      if (c === ')') { if (!depth) break; depth--; p++; continue; }
+      if (/\s/.test(c)) break;
+      p++;
+    }
+    if (depth) return null;
     dest = s.slice(destStart, p);
   }
   const destEnd = p;
@@ -1274,12 +1561,41 @@ function inLinkTarget(s, i) {
   return end < 0 || end >= i;                        // the target is not closed before the place
 }
 
+/* The closing bracket of a label: the bracket that matches the opening one.
+   The text of a link or of a picture may hold brackets ("[a [b] c](url)") and
+   pictures ("[![alt](url)](url)"): the first "]" of the line is not always
+   the end of the label.  A bracket that is escaped or stands in a code span
+   is a character of the text.  -1: the label is not closed before the end of
+   the line. */
+function matchBracket(s, open) {
+  let depth = 0;
+  for (let p = open + 1; p < s.length; p++) {
+    const c = s[p];
+    if (c === '\n') return -1;
+    if (c === '\\' && p + 1 < s.length && /[!-\/:-@\[-`{-~]/.test(s[p + 1])) { p++; continue; }
+    if (c === '`') {
+      const run = s.slice(p).match(/^`+/)[0];
+      const close = s.indexOf(run, p + run.length);
+      if (close > 0) { p = close + run.length - 1; continue; }
+      continue;                       // there is no closing run: the mark is text
+    }
+    if (c === '[') { depth++; continue; }
+    if (c === ']') { if (!depth) return p; depth--; continue; }
+  }
+  return -1;
+}
+
 function buildInlineTokens(s, base, opts = {}) {
   const out = [];
   if (!s) return out;
+  /* The text of a link is a part of that link: nothing in it is a link of its
+     own (the rule of the CommonMark: a link holds no other link).  A bare URL,
+     "www.…", "user@example.com" and "<https://…>" are then the text of the
+     link - the view draws one anchor and writes the text of the user back. */
+  const inLink = !!opts.inLink;
   // a trailing ^anchor (checked on the whole line, like the editor)
   let anchor = null;
-  const am = s.match(/(^|[ \t])\^[A-Za-z][\w-]*[ \t]*$/);
+  const am = s.match(/(^|[ \t])\^[\p{L}][\p{L}\p{N}_-]*[ \t]*$/u);
   if (am) { const a0 = am.index + am[1].length; anchor = tok('anchor', base + a0, s.slice(a0)); s = s.slice(0, a0); }
 
   let text = '', textStart = 0, i = 0;
@@ -1320,9 +1636,8 @@ function buildInlineTokens(s, base, opts = {}) {
     }
     // the image of the Markdown: "![text](url)"
     if (c === '!' && s[i + 1] === '[') {
-      const close = s.indexOf(']', i + 2);
-      const nl = s.indexOf('\n', i + 2);
-      if (close > 0 && (nl < 0 || close < nl)) {
+      const close = matchBracket(s, i + 1);
+      if (close > 0) {
         if (s[close + 1] === '(') {
           const tg = readTarget(s, close + 2);
           if (tg && tg.dest) {
@@ -1363,7 +1678,7 @@ function buildInlineTokens(s, base, opts = {}) {
       flush(i);
       const rest = s.slice(i + 2);
       out.push({ type: 'token', kind: 'comment', start: base + i, end: base + s.length, text: s.slice(i),
-        children: buildInlineTokens(rest, base + i + 2, { comments: false }) });
+        children: buildInlineTokens(rest, base + i + 2, { comments: false, inLink }) });
       i = s.length; textStart = i; break;
     }
     // the inline markup of the Markdown: "**bold**", "__bold__", "*italic*",
@@ -1372,7 +1687,12 @@ function buildInlineTokens(s, base, opts = {}) {
       const mk = inlineMark(s, i);
       if (mk) {
         flush(i);
-        out.push(emphasisNode(s, i, mk, base));
+        out.push(emphasisNode(s, i, mk, base, opts));
+        /* the closing run can be longer than the opening one ("***b****t"): the
+           markers that are left are the text of the user - the tree keeps every
+           character of the line */
+        const rest = mk.closeLen - mk.openLen;
+        if (rest > 0) out.push(tok('text', base + mk.closeStart + mk.openLen, s.slice(mk.closeStart + mk.openLen, mk.closeStart + mk.closeLen)));
         i = mk.end; textStart = i; continue;
       }
     }
@@ -1383,10 +1703,25 @@ function buildInlineTokens(s, base, opts = {}) {
         const start = base + i, end = base + mk.end;
         out.push(inlineNode(mk.kind, start, end, [
           tok('mark', start, mk.mark),
-          ...buildInlineTokens(mk.body, base + i + mk.mark.length, { comments: false }),
+          ...buildInlineTokens(mk.body, base + i + mk.mark.length, { comments: false, inLink }),
           tok('mark', end - mk.mark.length, mk.mark),
         ], { text: s.slice(i, mk.end) }));
         i = mk.end; textStart = i; continue;
+      }
+    }
+    // The underline: the pair of the tags of the HTML "<u>text</u>" (the tool
+    // of the editor writes it - the Markdown has no marker for the underline).
+    if (c === '<') {
+      const u = underlineAt(s, i);
+      if (u) {
+        flush(i);
+        const start = base + i, end = base + u.end;
+        out.push(inlineNode('underline', start, end, [
+          tok('mark', start, '<u>'),
+          ...buildInlineTokens(u.body, base + u.bodyStart, { comments: false, inLink }),
+          tok('mark', base + u.closeStart, '</u>'),
+        ], { text: s.slice(i, u.end) }));
+        i = u.end; textStart = i; continue;
       }
     }
     // The footnote of the GFM: the reference "[^label]" in the text.  It is a
@@ -1413,11 +1748,12 @@ function buildInlineTokens(s, base, opts = {}) {
         }
       }
     }
-    // the link of the Markdown: "[text](url)"
-    if (c === '[') {
-      const close = s.indexOf(']', i + 1);
-      const nl = s.indexOf('\n', i + 1);
-      if (close > 0 && (nl < 0 || close < nl)) {
+    // the link of the Markdown: "[text](url)".  The text of a link holds no
+    // other link (the rule of the CommonMark): inside a label the brackets
+    // are the text of the label.
+    if (c === '[' && !inLink) {
+      const close = matchBracket(s, i);
+      if (close > 0) {
         if (s[close + 1] === '(') {
           const tg = readTarget(s, close + 2);
           if (tg) {
@@ -1426,7 +1762,7 @@ function buildInlineTokens(s, base, opts = {}) {
             const inner = s.slice(close + 2, tg.end - 1);
             out.push(inlineNode('link', base + i, base + tg.end, [
               tok('mark', base + i, '['),
-              ...buildInlineTokens(label, base + i + 1, { comments: false }),
+              ...buildInlineTokens(label, base + i + 1, { comments: false, inLink: true }),
               tok('mark', base + close, ']'),
               tok('mark', base + close + 1, '('),
               tok('text', base + close + 2, inner),
@@ -1451,7 +1787,7 @@ function buildInlineTokens(s, base, opts = {}) {
     }
     // The link without a markup: "https://example.com".  The address of a link
     // or of a picture is not a link of its own ("[text](https://example.com)").
-    if ((c === 'h') && (i === 0 || !/[\w]/.test(s[i - 1])) && (s.startsWith('http://', i) || s.startsWith('https://', i))
+    if (!inLink && (c === 'h') && (i === 0 || !/[\w]/.test(s[i - 1])) && (s.startsWith('http://', i) || s.startsWith('https://', i))
         && !inLinkTarget(s, i)) {
       let p = i;
       while (p < s.length && !/[\s<>()]/.test(s[p])) p++;
@@ -1459,14 +1795,14 @@ function buildInlineTokens(s, base, opts = {}) {
       url = url.replace(/[.,;:!?"'»]+$/, '');
       if (url.length > 'https://'.length) {
         flush(i);
-        out.push(inlineNode('url', base + i, base + i + url.length, [tok('text', base + i, url)], { href: url, text: url }));
+        out.push(inlineNode('url', base + i, base + i + url.length, [tok('text', base + i, url)], { href: url, text: url, auto: 'url' }));
         i += url.length; textStart = i; continue;
       }
     }
     // The autolink of the CommonMark: "<https://example.com>" and
     // "<user@example.com>".  The angle brackets are not a part of the text of
     // the link (in the visual mode they are not shown).
-    if (c === '<') {
+    if (!inLink && c === '<') {
       const close = s.indexOf('>', i + 1);
       if (close > 0) {
         const inner = s.slice(i + 1, close);
@@ -1488,7 +1824,7 @@ function buildInlineTokens(s, base, opts = {}) {
     }
     // The extended autolink of the GFM: "www.example.com" (the address of the
     // link is "http://" + the text of the user).
-    if (c === 'w' && s.startsWith('www.', i) && (i === 0 || !/[\w]/.test(s[i - 1]))) {
+    if (!inLink && c === 'w' && s.startsWith('www.', i) && (i === 0 || !/[\w]/.test(s[i - 1]))) {
       const dom = gfmDomain(s, i + 4, 'www');
       if (dom > 0) {
         let end = i + 4 + dom;
@@ -1509,7 +1845,7 @@ function buildInlineTokens(s, base, opts = {}) {
     }
     // The extended autolink of the GFM: "user@example.com" (the address of the
     // link is "mailto:" + the text of the user).
-    if (MAIL_CHAR_RE.test(c) && (i === 0 || !MAIL_CHAR_RE.test(s[i - 1]))) {
+    if (!inLink && MAIL_CHAR_RE.test(c) && (i === 0 || !MAIL_CHAR_RE.test(s[i - 1]))) {
       const mail = mailAutolink(s, i);
       if (mail) {
         flush(i);
@@ -1531,7 +1867,7 @@ function buildInlineTokens(s, base, opts = {}) {
         }
         out.push(inlineNode('op', base + i, base + end, [
           tok('op', base + i, op),
-          ...(body ? buildInlineTokens(body, base + i + 2, { comments: false }) : []),
+          ...(body ? buildInlineTokens(body, base + i + 2, { comments: false, inLink }) : []),
           ...(body ? [tok('op', base + end - 2, '%%')] : []),
         ], { op, text: s.slice(i, end) }));
         i = end; textStart = i; continue;
@@ -1545,4 +1881,4 @@ function buildInlineTokens(s, base, opts = {}) {
   return out;
 }
 
-module.exports = { parseCST, printCST, walkCST, tokensOf, inlineTokens, rebuildCST };
+module.exports = { parseCST, printCST, walkCST, tokensOf, inlineTokens, rebuildCST, firstLineOf };

@@ -6,6 +6,6 @@
    core, every change of the editor raises the version of the editor (the
    version of the editor lies in index.html).  The patch note of the last
    change is written there too (the settings panel shows it). */
-const VERSION = '3.21 Beta';
+const VERSION = '3.46 Beta';
 
 module.exports = { VERSION };

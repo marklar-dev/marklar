@@ -25,6 +25,32 @@ class DependencyGraph {
     this.writers = new Map();
   }
 
+  /**
+   * Replaces the record of a unit: it is evaluated again, and what it read and
+   * wrote before is not true any more (the old links leave the reverse maps).
+   */
+  set(id, reads = [], writes = []) {
+    this.forget(id);
+    const r = new Set(reads), w = new Set(writes);
+    this.reads.set(id, r); this.writes.set(id, w);
+    for (const k of r) this._set(this.readers, k).add(id);
+    for (const k of w) this._set(this.writers, k).add(id);
+  }
+
+  /** Removes the record of a unit (the unit has left the document). */
+  forget(id) {
+    const r = this.reads.get(id);
+    if (r) {
+      for (const k of r) { const s = this.readers.get(k); if (s) { s.delete(id); if (!s.size) this.readers.delete(k); } }
+      this.reads.delete(id);
+    }
+    const w = this.writes.get(id);
+    if (w) {
+      for (const k of w) { const s = this.writers.get(k); if (s) { s.delete(id); if (!s.size) this.writers.delete(k); } }
+      this.writes.delete(id);
+    }
+  }
+
   /** Adds (or extends) the record of a unit. */
   record(id, reads = [], writes = []) {
     const r = this._set(this.reads, id), w = this._set(this.writes, id);

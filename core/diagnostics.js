@@ -51,6 +51,39 @@ class DiagnosticBag {
   warning(code, message, where) { return this.add(Severity.WARNING, code, message, where); }
   info(code, message, where) { return this.add(Severity.INFO, code, message, where); }
 
+  /** Appends a diagnostic that was built elsewhere (the object itself is kept). */
+  push(d) {
+    const key = d.code + '|' + d.message + '|' + d.start + '|' + d.line;
+    if (this._seen.has(key)) return;
+    this._seen.add(key);
+    this.items.push(d);
+  }
+
+  /**
+   * Appends a diagnostic the caller has deduplicated itself (the object itself
+   * is kept; its places may follow its block).
+   */
+  put(d) { this.items.push(d); }
+
+  /** Removes a diagnostic by identity. */
+  drop(d) {
+    const i = this.items.indexOf(d);
+    if (i >= 0) this.items.splice(i, 1);
+  }
+
+  /**
+   * Removes a diagnostic that was added before (its owner is computed again,
+   * or it has left the document).  `key` is the key the diagnostic was added
+   * under - the places of a diagnostic move with its block, so the key of the
+   * moment it was added is kept with it.
+   */
+  remove(d, key) {
+    const k = key || (d.code + '|' + d.message + '|' + d.start + '|' + d.line);
+    this._seen.delete(k);
+    const i = this.items.indexOf(d);
+    if (i >= 0) this.items.splice(i, 1);
+  }
+
   /** Appends all diagnostics of another bag. */
   merge(other) { other.items.forEach(d => this.add(d.severity, d.code, d.message, d)); }
 

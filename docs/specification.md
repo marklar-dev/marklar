@@ -3,7 +3,7 @@ Marklar weaves linked actions and rules directly into Markdown, turning specs in
 Check out the [full markup specification](full-markup-specification).
 
 ## Philosophy
-The core idea is simple: **the design document should be the single source of truth** for the entire project.
+**The core idea: the design document should be the single source of truth for the entire project.**
 
 Marklar lets you describe data, conditions, logic, and user flows in a single, readable document — without code or piles of custom syntax. The same document can be used to export data, process it automatically, and integrate it directly into software. No need to move things into spreadsheets, separate data files, or dedicated scenario editors.
 
@@ -104,7 +104,7 @@ Scenario nodes are defined just like regular Markdown sections, using headings. 
 Operators have no nesting, curly braces, or anything like that. The goal is to keep the document readable. Calculations inside scenario logic happen only when the scenario is executed.
 
 > [!NOTE] Live scenario!
-> You can run this scenario example right in the editor; just click ![Play](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik03IDUuMnYxMy42YTEuMiAxLjIgMCAwIDAgMS44IDFsMTEtNi44YTEuMiAxLjIgMCAwIDAgMC0yTDguOCA0LjJBMS4yIDEuMiAwIDAgMCA3IDUuMnoiLz48L3N2Zz4=) in the left menu bar.
+> You can run this scenario example right in the editor; just click ![Play](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiMwMDgwZDAiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNNyA1LjJ2MTMuNmExLjIgMS4yIDAgMCAwIDEuOCAxbDExLTYuOGExLjIgMS4yIDAgMCAwIDAtMkw4LjggNC4yQTEuMiAxLjIgMCAwIDAgNyA1LjJ6Ii8+PC9zdmc+) in the left menu bar.
 
 ## -> Scenario Example
 ?  (!count) // first time entering the bar
@@ -481,7 +481,7 @@ Table data is accessed by the scheme `TableId.ObjectId.PropertyId`. Within the s
 **Object selectors**
 
 * *Direct UID:* `NPC.Warrior.Health` returns the property value of one object (`100`).
-* *All UIDs:* `NPC.NPC` returns an array of identifiers of all valid objects of the table (`["Zombie", "Warrior", "Skeleton"]`). Referring to the table as a variable gives the same list: the strings of its first column.
+* *All UIDs:* `NPC` returns an array of identifiers of all valid objects of the table (`["Zombie", "Warrior", "Skeleton"]`). Referring to the table as a variable gives the same list: the strings of its first column.
 * *Column collection:* `NPC.Damage` returns the values of one property for all objects (`[10, 100, 30]`).
 * *Composite key:* if several rows share the same value in the first column, they are told apart by additional leading columns. `Table.[Key1, Key2].Property` filters rows by matching these first-column values. With a single key, `Table.Key1.Property` returns a collection of results from all matching rows.
 
@@ -499,7 +499,7 @@ NPC.Skeleton.Speed           == 10        // =zombie.speed
 NPC.Zombie.Health            == 20        // =baseHealth*this.HealthModifier
 NPC.Warrior.Armor            == 5         // =baseArmor
 NPC.Skeleton.[Speed:Health]  == [10, 0.5, 50]
-NPC.NPC                      == ["Zombie", "Warrior", "Skeleton"]
+NPC                          == ["Zombie", "Warrior", "Skeleton"]
 NPC.Damage                   == [10, 100, 30]
 ```
 

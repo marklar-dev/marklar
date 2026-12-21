@@ -556,3 +556,5 @@ The parser exports document data by these rules:
 9. A scenario includes every document node that is either:
    1. marked as a scenario node in its heading with `->`, or
    2. the target of at least one transition in the document via the `->` operator, including through the ternary operator.
+1. 
+   1. 

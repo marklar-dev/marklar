@@ -19,7 +19,6 @@ The design document should be the single source of truth for the entire project.
 ## A quick look
 
 ### Tables as data
-
 The first cell is the class name, each row is an object, columns are properties. Formulas start with `=`.
 
 baseHealth = 100

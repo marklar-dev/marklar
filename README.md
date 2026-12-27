@@ -7,7 +7,7 @@ Marklar weaves linked actions and rules directly into Markdown. A Marklar file i
 
 **Try it online: [marklar.app](https://marklar.app)**
 
-## Why Marklar
+## Why Marklar ?
 The design document should be the single source of truth for the entire project. Describe data, conditions, logic and user flows in one readable document, then export, process and integrate it into software. No spreadsheets, separate data files or dedicated scenario editors.
 
 - **One document, one source of truth.** JSON, XML, YAML and scenario scripts are generated from the document, not maintained separately.
@@ -17,7 +17,6 @@ The design document should be the single source of truth for the entire project.
 - **Minimal syntax.** No loops, functions, nesting, braces or recursion. This is a tool for living specifications, not a programming language.
 
 ## A quick look
-
 ### Tables as data
 The first cell is the class name, each row is an object, columns are properties. Formulas start with `=`.
 
